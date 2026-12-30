@@ -1,0 +1,65 @@
+schema: 1
+on:
+  push: { branches: [main] }
+  pull_request: {}
+concurrency: { group: "${{ event.key }}", cancel_in_progress: true }
+jobs:
+  check:
+    image: "node:24"
+    runs_on: { labels: [egress] }
+    resources: { cpu: 4, memory: "8GiB", disk: "20GiB" }
+    env:
+      HOME: /tmp
+      PATH: "/tmp/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      npm_config_cache: /cache/npm
+      pnpm_config_store_dir: /cache/pnpm
+    cache:
+      - name: npm
+        class: downloads
+        key: "npm-${{ hash_files('pnpm-lock.yaml') }}"
+        paths: [/cache/npm]
+      - name: pnpm
+        class: downloads
+        key: "pnpm-${{ hash_files('pnpm-lock.yaml') }}"
+        paths: [/cache/pnpm]
+    steps:
+      - id: tools
+        run: npm install --silent --global --prefix /tmp pnpm@12.11.2
+      - { id: install, run: pnpm install --frozen-lockfile }
+      - { id: check, run: pnpm check }
+      - { id: test, run: pnpm test }
+      - { id: api, run: "pnpm test:api" }
+  visual:
+    image: "mcr.microsoft.com/playwright:v1.64.1-noble"
+    runs_on: { labels: [egress] }
+    resources: { cpu: 4, memory: "8GiB", disk: "20GiB" }
+    artifacts:
+      - name: visual-report
+        paths: [test/visual/report/**, test/visual/extras-report/**]
+        when: failure
+    env:
+      HOME: /tmp
+      TAR_OPTIONS: "--no-same-owner"
+      PATH: "/tmp/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      npm_config_cache: /cache/npm
+      pnpm_config_store_dir: /cache/pnpm
+    cache:
+      - name: npm
+        class: downloads
+        key: "npm-${{ hash_files('pnpm-lock.yaml') }}"
+        paths: [/cache/npm]
+      - name: pnpm
+        class: downloads
+        key: "pnpm-${{ hash_files('pnpm-lock.yaml') }}"
+        paths: [/cache/pnpm]
+    steps:
+      # The image has the browsers, but another Node.
+      - id: tools
+        run: |
+          curl -fsSL -o /tmp/node.tar.gz https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.gz
+          tar -xzf /tmp/node.tar.gz -C /tmp --strip-components 1
+          npm install --silent --global --prefix /tmp pnpm@12.11.2
+      - { id: install, run: pnpm install --frozen-lockfile }
+      - { id: visual, run: "pnpm test:visual" }
+      - { id: extras, run: "pnpm test:extras" }
+      - { id: contrast, run: "pnpm test:contrast" }
